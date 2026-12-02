@@ -81,7 +81,7 @@ export function LoginModal({ isOpen, onClose, defaultMode = "login" }: LoginModa
 
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/layout/toast";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, getApiBase } from "@/lib/api";
 
 interface TokenResponse {
     token: string;
@@ -113,7 +113,7 @@ function InlineAuthForm({ defaultMode, onSuccess }: { defaultMode: "login" | "re
             const body = isRegister ? { email, name, password } : { username: email, password };
             const res = await api.post<TokenResponse>(endpoint, body);
 
-            const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8686";
+            const apiBase = getApiBase();
             const profile = await fetch(
                 `${apiBase}/api/auth/me`,
                 { headers: { Authorization: `Bearer ${res.token}` } },

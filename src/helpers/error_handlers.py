@@ -47,10 +47,10 @@ def register_error_handlers(app, logger) -> None:
         @app.exception_handler(AppError)
         async def app_error_handler(request: Request, exc: AppError):
             logger.error(f"{exc.__class__.__name__} on {request.url.path}: {exc.message}")
-            return JSONResponse(
-                status_code=exc.status_code,
-                content={"error": exc.message, "status_code": exc.status_code},
-            )
+            content = {"error": exc.message, "status_code": exc.status_code}
+            if exc.details.get("error"):
+                content["error_code"] = exc.details["error"]
+            return JSONResponse(status_code=exc.status_code, content=content)
     except ImportError:
         _has_app_error = False
 

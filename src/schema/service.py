@@ -13,6 +13,8 @@ class ServiceAction(str, Enum):
     STOP = "stop"
     RESTART = "restart"
     RELOAD = "reload"
+    ENABLE = "enable"
+    DISABLE = "disable"
 
 
 class ServiceStatus(BaseModel):
@@ -34,7 +36,7 @@ class ServiceStatus(BaseModel):
 
 
 class ServiceActionRequest(BaseModel):
-    action: ServiceAction = Field(..., description="Action to perform: start, stop, restart, reload")
+    action: ServiceAction = Field(..., description="Action to perform: start, stop, restart, reload, enable, disable")
     scope: ServiceScope = Field(default=ServiceScope.SYSTEM, description="Scope: system or user")
     sudo_password: Optional[str] = Field(default=None, description="Optional sudo password for system units")
 

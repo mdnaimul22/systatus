@@ -86,7 +86,7 @@ class ServiceManager:
         sudo_password: Optional[str] = None
     ) -> ServiceActionResponse:
         """
-        Triggers a lifecycle action (start, stop, restart, reload) on a service.
+        Triggers a control action (start, stop, restart, reload, enable, disable) on a service.
         """
         service = await self.get_service(unit_name, scope)
         success, message = await self.provider.execute_service_action(

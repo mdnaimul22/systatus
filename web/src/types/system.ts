@@ -1,6 +1,6 @@
 export type ServiceScope = "system" | "user";
 
-export type ServiceAction = "start" | "stop" | "restart" | "reload";
+export type ServiceAction = "start" | "stop" | "restart" | "reload" | "enable" | "disable";
 
 export interface ServiceStatus {
     id: string;

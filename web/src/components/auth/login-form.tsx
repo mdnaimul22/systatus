@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/layout/toast";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, getApiBase } from "@/lib/api";
 
 interface TokenResponse {
     token: string;
@@ -44,7 +44,7 @@ export function LoginForm() {
 
             const res = await api.post<TokenResponse>(endpoint, body);
 
-            const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8686";
+            const apiBase = getApiBase();
             const profile = await fetch(
                 `${apiBase}/api/auth/me`,
                 { headers: { Authorization: `Bearer ${res.token}` } },
@@ -137,7 +137,7 @@ export function LoginForm() {
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             required
-                            minLength={6}
+                            minLength={isRegister ? 6 : undefined}
                             placeholder="••••••••"
                             className="w-full h-11 pl-3 pr-10 rounded-lg border border-[var(--color-border)] bg-[var(--color-input)] text-[var(--color-text)] text-sm placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--ring-color)] outline-none transition-colors"
                         />

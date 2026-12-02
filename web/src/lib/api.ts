@@ -9,7 +9,18 @@
  * - No eval() or innerHTML — JSON.parse only
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8686";
+export function getApiBase(): string {
+    if (typeof window !== "undefined") {
+        const envUrl = process.env.NEXT_PUBLIC_API_URL;
+        if (envUrl && envUrl.includes("localhost") && window.location.hostname !== "localhost") {
+            return envUrl.replace("localhost", window.location.hostname);
+        }
+        if (envUrl) return envUrl;
+        return `${window.location.protocol}//${window.location.hostname}:8686`;
+    }
+    return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8686";
+}
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Custom API error with status code and response body */
@@ -110,7 +121,7 @@ export async function apiFetch<T>(
     }
 
     try {
-        const res = await fetch(`${API_BASE}${endpoint}`, {
+        const res = await fetch(`${getApiBase()}${endpoint}`, {
             headers,
             signal: controller.signal,
             ...options,
@@ -201,7 +212,7 @@ export const systemApi = {
         if (scope) query.set("scope", scope);
         const token = getToken();
         if (token) query.set("token", token);
-        return `${API_BASE}/api/services/${id}/logs/stream?${query.toString()}`;
+        return `${getApiBase()}/api/services/${id}/logs/stream?${query.toString()}`;
     },
     getFile: (id: string, scope?: ServiceScope) =>
         apiFetch<ServiceFileContent>(`/api/services/${id}/file${scope ? `?scope=${scope}` : ""}`),

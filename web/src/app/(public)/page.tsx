@@ -83,11 +83,9 @@ export default function Dashboard() {
         } catch (err: unknown) {
             console.error("Privileged operation error:", err);
             const status = (err as { status?: number })?.status;
-            const data = (err as { data?: { error?: string; detail?: string; message?: string } })?.data;
-            const isSudoRequired =
-                status === 403 &&
-                (data?.error === "sudo_required" || (data?.detail && data.detail.includes("Root privileges")));
-            const isInvalidPassword = status === 401 && data?.error === "invalid_password";
+            const data = (err as { body?: { error_code?: string } })?.body;
+            const isSudoRequired = status === 403 && data?.error_code === "sudo_required";
+            const isInvalidPassword = status === 401 && data?.error_code === "invalid_password";
 
             if (isSudoRequired || isInvalidPassword) {
                 setSudoPendingAction(() => operation);
@@ -308,7 +306,7 @@ export default function Dashboard() {
         setActionLoading(key);
         await executePrivilegedOperation(async () => {
             const res = await systemApi.executeAction(service.id, action, service.scope);
-            showToast(res.message, "success");
+            showToast(res.message, res.success ? "success" : "error");
             await refreshData();
         });
         setActionLoading(null);
@@ -610,6 +608,12 @@ export default function Dashboard() {
                                     const isStarting = actionLoading === `${service.id}-start`;
                                     const isStopping = actionLoading === `${service.id}-stop`;
                                     const isRestarting = actionLoading === `${service.id}-restart`;
+                                    const bootStarts =
+                                        service.unit_file_state !== "disabled" &&
+                                        service.unit_file_state !== "masked";
+                                    const isToggling =
+                                        actionLoading ===
+                                        `${service.id}-${bootStarts ? "disable" : "enable"}`;
 
                                     return (
                                         <div
@@ -657,6 +661,20 @@ export default function Dashboard() {
                                                     >
                                                         {service.is_crash_loop ? "crash-loop" : service.sub_state}
                                                     </span>
+                                                    {service.unit_file_state && (
+                                                        <span
+                                                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium border ${
+                                                                service.unit_file_state === "enabled"
+                                                                    ? "text-emerald-400 bg-emerald-950/30 border-emerald-900/40"
+                                                                    : service.unit_file_state === "disabled"
+                                                                    ? "text-amber-400 bg-amber-950/30 border-amber-900/40"
+                                                                    : "text-slate-400 bg-slate-800/30 border-[var(--color-border)]"
+                                                            }`}
+                                                            title="Boot auto-start state (systemctl is-enabled)"
+                                                        >
+                                                            {service.unit_file_state}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
 
@@ -728,6 +746,33 @@ export default function Dashboard() {
                                                             </button>
                                                         );
                                                     })()}
+
+                                                    {/* Boot Auto-start Toggle */}
+                                                    <button
+                                                        disabled={isToggling}
+                                                        onClick={() =>
+                                                            handleServiceAction(
+                                                                service,
+                                                                bootStarts ? "disable" : "enable"
+                                                            )
+                                                        }
+                                                        className={`px-2 py-1 text-[10px] font-medium rounded border transition-all cursor-pointer disabled:opacity-50 ${
+                                                            bootStarts
+                                                                ? "border-amber-900/50 hover:bg-amber-950/40 text-amber-400"
+                                                                : "border-emerald-900/50 hover:bg-emerald-950/40 text-emerald-400"
+                                                        }`}
+                                                        title={
+                                                            bootStarts
+                                                                ? "Disable auto-start on boot (systemctl disable)"
+                                                                : "Enable auto-start on boot (systemctl enable)"
+                                                        }
+                                                    >
+                                                        {isToggling
+                                                            ? "..."
+                                                            : bootStarts
+                                                            ? "⏸ Auto"
+                                                            : "⏵ Auto"}
+                                                    </button>
 
                                                     {/* Unit File Editor Button */}
                                                     <button

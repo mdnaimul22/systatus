@@ -196,7 +196,7 @@ class SystemdProvider:
         sudo_password: Optional[str] = None
     ) -> Tuple[bool, str]:
         """
-        Executes a control action (start, stop, restart, reload) on a unit.
+        Executes a control action (start, stop, restart, reload, enable, disable) on a unit.
         Uses run_privileged_command_async for system units when elevation is needed.
         """
         clean_name = validate_unit_name(unit_name)
@@ -212,7 +212,10 @@ class SystemdProvider:
             )
 
         if returncode == 0:
-            return True, f"Successfully executed '{action.value}' on {clean_name}"
+            base = f"Successfully executed '{action.value}' on {clean_name}"
+            is_state_action = action in (ServiceAction.ENABLE, ServiceAction.DISABLE)
+            detail = (stderr.strip() or stdout.strip()) if is_state_action else ""
+            return True, f"{base}: {detail}" if detail else base
         else:
             err_msg = stderr.strip() or stdout.strip() or f"Exited with code {returncode}"
             logger.error(f"Action '{action.value}' failed on {clean_name}: {err_msg}")
