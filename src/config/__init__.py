@@ -1,28 +1,49 @@
-"""
-Config module entry point.
-Auto-loads environment variables and exports all configuration utilities.
-"""
-
-from .paths import PROJECT_ROOT, find_project_root
 from .files import (
-    read_text, write_text, read_json, write_json, read_pickle, write_pickle,
+    read_text, write_text, read_bytes, write_bytes, read_json, write_json,
+    read_yaml, write_yaml, read_pickle, write_pickle,
     exists, is_file, is_dir, ensure_dir, delete, list_files, get_abs_path,
-    get_size, read_from_pos
+    get_size, get_mtime, disk_usage_mb, read_from_pos, is_subpath, get_rel_path,
+    sys_exists, sys_is_file, sys_is_dir, sys_list_dir, sys_read_text, sys_read_bytes,
 )
-from .dotenv import load_dotenv, set_value, get_value, remove_value
-from .settings import Settings
-from .logger import setup_logger, shutdown_logger
-
-# Auto-load environment variables on import
-load_dotenv()
+from .dotenv import (
+    discover_env_files,
+    seed_env_files,
+    load_dotenv,
+    set_value,
+    get_value,
+    remove_value,
+    parse_env_dict,
+)
+from .apps import discover_app_settings
+from .domain import discover_domain_settings
+from .settings import AppSettings, BaseAppSettings, Settings, build_settings_class
+from .reloader import EnvChanges, EnvHotReloader, EnvWatchEntry, format_env_changes, get_env_reloader, reload_env_namespace
+from .logger import (
+    job_context,
+    get_telemetry,
+    set_telemetry,
+    reset_telemetry,
+    measure_latency,
+    uvicorn_logging,
+    setup_logger,
+    shutdown_logger,
+    request_id_ctx,
+    sanitize_log_text,
+    CorrelationIdFilter,
+    JsonLinesFormatter,
+    SanitizingFormatter,
+)
 
 __all__ = [
-    "PROJECT_ROOT",
-    "find_project_root",
+    # files.py
     "read_text",
     "write_text",
+    "read_bytes",
+    "write_bytes",
     "read_json",
     "write_json",
+    "read_yaml",
+    "write_yaml",
     "read_pickle",
     "write_pickle",
     "exists",
@@ -32,13 +53,54 @@ __all__ = [
     "delete",
     "list_files",
     "get_abs_path",
+    "get_rel_path",
+    "is_subpath",
     "get_size",
+    "get_mtime",
+    "disk_usage_mb",
     "read_from_pos",
+    "sys_exists",
+    "sys_is_file",
+    "sys_is_dir",
+    "sys_list_dir",
+    "sys_read_text",
+    "sys_read_bytes",
+    # dotenv.py
+    "discover_env_files",
+    "seed_env_files",
     "load_dotenv",
     "set_value",
     "get_value",
     "remove_value",
+    "parse_env_dict",
+    # apps
+    "discover_app_settings",
+    # domain
+    "discover_domain_settings",
+    # settings.py
+    "AppSettings",
+    "BaseAppSettings",
     "Settings",
+    "build_settings_class",
+    # reloader.py
+    "EnvChanges",
+    "EnvHotReloader",
+    "EnvWatchEntry",
+    "format_env_changes",
+    "get_env_reloader",
+    "reload_env_namespace",
+    # logger.py
+    "job_context",
+    "get_telemetry",
+    "set_telemetry",
+    "reset_telemetry",
+    "measure_latency",
+    "uvicorn_logging",
     "setup_logger",
     "shutdown_logger",
+    "request_id_ctx",
+    "sanitize_log_text",
+    "CorrelationIdFilter",
+    "JsonLinesFormatter",
+    "SanitizingFormatter",
 ]

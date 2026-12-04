@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 import { useAuth } from "@/hooks/use-auth";
 import { systemApi, sudoApi, setSessionSudoPassword, clearSessionSudoPassword } from "@/lib/api";
+import { subscribeChannel, subscribeServiceLogs, type SseConnectionState } from "@/lib/sse";
 import type {
     SystemOverview,
     ServiceStatus,
@@ -38,7 +39,8 @@ export default function Dashboard() {
     const [autoScroll, setAutoScroll] = useState(true);
 
     const logContainerRef = useRef<HTMLDivElement>(null);
-    const eventSourceRef = useRef<EventSource | null>(null);
+    const [logsSseState, setLogsSseState] = useState<SseConnectionState>("closed");
+    const [servicesCollapsed, setServicesCollapsed] = useState(false);
 
     // Unit File Editor State
     const [editorOpen, setEditorOpen] = useState(false);
@@ -212,14 +214,45 @@ export default function Dashboard() {
         }
     }, [isAuthenticated]);
 
-    // Initial load and periodic polling (every 5 seconds)
+    // Initial load and periodic fallback polling (every 15 seconds alongside live SSE)
     useEffect(() => {
         if (!isAuthenticated) return;
         refreshData();
         const interval = setInterval(() => {
             refreshData();
-        }, 5000);
+        }, 15000);
         return () => clearInterval(interval);
+    }, [isAuthenticated, refreshData]);
+
+    // Subscribe to unified scaffold "systatus" SSE channel for overview & service updates
+    useEffect(() => {
+        if (!isAuthenticated) {
+            return;
+        }
+        return subscribeChannel<Record<string, unknown>>("systatus", {
+            sources: ["services", "overview"],
+            events: [
+                "services.start",
+                "services.stop",
+                "services.restart",
+                "services.reload",
+                "services.enable",
+                "services.disable",
+                "services.unit_updated",
+                "services.unit_deleted",
+                "overview.snapshot",
+            ],
+            onEnvelope: (eventName, envelope) => {
+                if (eventName === "overview.snapshot") {
+                    setOverview(envelope.payload as unknown as SystemOverview);
+                    setLastUpdated(new Date());
+                    return;
+                }
+                if (eventName.startsWith("services.")) {
+                    refreshData();
+                }
+            },
+        });
     }, [isAuthenticated, refreshData]);
 
     // 2. Fetch Historical Logs when selected service changes
@@ -247,30 +280,21 @@ export default function Dashboard() {
         }
     }, [selectedService, liveStreaming, fetchLogs]);
 
-    // 3. Real-Time SSE Log Streaming
+    const selectedServiceId = selectedService?.id ?? null;
+    const selectedServiceScope = selectedService?.scope;
+
+    // 3. Real-Time SSE Log Streaming (handles named `logs.entry` events & default messages)
     useEffect(() => {
-        if (!isAuthenticated || !selectedService || !liveStreaming) {
-            if (eventSourceRef.current) {
-                eventSourceRef.current.close();
-                eventSourceRef.current = null;
-            }
+        if (!isAuthenticated || !selectedServiceId || !liveStreaming) {
             return;
         }
 
-        // Close previous SSE if open
-        if (eventSourceRef.current) {
-            eventSourceRef.current.close();
-        }
-
-        const streamUrl = systemApi.getStreamUrl(selectedService.id, 40, selectedService.scope);
-        const es = new EventSource(streamUrl);
-        eventSourceRef.current = es;
-
-        es.onmessage = (event) => {
-            try {
-                const entry: StructuredLogEntry = JSON.parse(event.data);
+        const unsubscribe = subscribeServiceLogs(selectedServiceId, {
+            initialLines: 40,
+            scope: selectedServiceScope,
+            onStateChange: setLogsSseState,
+            onEntry: (entry) => {
                 setLogs((prev) => {
-                    // Filter duplicates if any
                     const exists = prev.some(
                         (item) => item.realtime_usec && item.realtime_usec === entry.realtime_usec
                     );
@@ -278,20 +302,13 @@ export default function Dashboard() {
                     const updated = [...prev, entry];
                     return updated.length > 500 ? updated.slice(updated.length - 500) : updated;
                 });
-            } catch (e) {
-                console.error("SSE parse error", e);
-            }
-        };
-
-        es.onerror = () => {
-            // Reconnect handled automatically by EventSource
-        };
+            },
+        });
 
         return () => {
-            es.close();
-            eventSourceRef.current = null;
+            unsubscribe();
         };
-    }, [selectedService, liveStreaming]);
+    }, [isAuthenticated, selectedServiceId, selectedServiceScope, liveStreaming]);
 
     // Auto-scroll to bottom of log container
     useEffect(() => {
@@ -373,12 +390,8 @@ export default function Dashboard() {
             title="System Service Control"
             description="Root & User systemctl monitoring with structured journalctl live log stream"
             actions={
-                <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text-secondary)]">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span>Daemon: 8686</span>
-                    </div>
-                    {sudoStatus && (
+                sudoStatus ? (
+                    <div className="flex items-center gap-3">
                         <div
                             className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text-secondary)] shadow-sm transition-all"
                             title={
@@ -398,18 +411,8 @@ export default function Dashboard() {
                                 {sudoStatus.nopasswd ? "Root: NOPASSWD" : "Root: Sudo Auth"}
                             </span>
                         </div>
-                    )}
-                    <button
-                        onClick={() => refreshData()}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-primary-light)] text-xs font-medium text-[var(--color-text)] transition-all cursor-pointer shadow-sm"
-                        title="Manual Refresh"
-                    >
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                        </svg>
-                        Refresh
-                    </button>
-                </div>
+                    </div>
+                ) : undefined
             }
         >
             <div className="space-y-6 max-w-[1600px] mx-auto">
@@ -527,11 +530,12 @@ export default function Dashboard() {
 
                 {/* ── 2. Split Workspace (Services Explorer on Left, Live Log Console on Right) ─── */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    {/* LEFT PANEL: Service Explorer (5 Cols) */}
+                    {/* LEFT PANEL: Service Explorer (5 Cols when expanded, collapsed into compact toggle button in log header) */}
+                    {!servicesCollapsed && (
                     <div className="lg:col-span-5 flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-sm overflow-hidden">
                         {/* Panel Header & Filters */}
                         <div className="p-4 border-b border-[var(--color-border)] space-y-3 bg-[var(--color-surface-hover,var(--color-surface))]">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                                 <h2 className="text-sm font-semibold text-[var(--color-text)] flex items-center gap-2">
                                     <svg className="w-4 h-4 text-[var(--color-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -539,9 +543,16 @@ export default function Dashboard() {
                                     </svg>
                                     Custom Services ({filteredServices.length})
                                 </h2>
-                                <span className="text-[11px] text-[var(--color-text-muted)]">
-                                    auto-polled 5s
-                                </span>
+                                <button
+                                    onClick={() => setServicesCollapsed(true)}
+                                    className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:border-[var(--color-primary)]/50 hover:bg-[var(--color-primary-light)] transition-all cursor-pointer"
+                                    title="Collapse Custom Services panel for full-width logs"
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+                                    </svg>
+                                    <span>Collapse</span>
+                                </button>
                             </div>
 
                             {/* Search bar */}
@@ -799,13 +810,26 @@ export default function Dashboard() {
                             )}
                         </div>
                     </div>
+                    )}
 
-                    {/* RIGHT PANEL: Live Structured Journal Terminal (7 Cols) */}
-                    <div className="lg:col-span-7 flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg overflow-hidden">
+                    {/* RIGHT PANEL: Live Structured Journal Terminal (7 Cols or full 12 Cols when Services collapsed) */}
+                    <div className={`${servicesCollapsed ? "lg:col-span-12" : "lg:col-span-7"} flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg overflow-hidden`}>
                         {/* Terminal Header */}
                         <div className="p-4 border-b border-[var(--color-border)] space-y-3 bg-[var(--color-surface-hover,var(--color-surface))]">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
+                                    {servicesCollapsed && (
+                                        <button
+                                            onClick={() => setServicesCollapsed(false)}
+                                            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-primary-light)] text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-white transition-all cursor-pointer"
+                                            title="Expand Custom Services panel"
+                                        >
+                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+                                            </svg>
+                                            <span>Services ({filteredServices.length})</span>
+                                        </button>
+                                    )}
                                     <div className="w-3 h-3 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]"></div>
                                     <h3 className="text-sm font-bold text-[var(--color-text)] font-mono">
                                         {selectedService?.id || "No service selected"}
@@ -965,8 +989,24 @@ export default function Dashboard() {
                                 Displaying {logs.length} entries &bull; Unit: {selectedService?.id}
                             </span>
                             <span className="flex items-center gap-1.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                Live SSE connected to :8686
+                                <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                        !liveStreaming
+                                            ? "bg-slate-400"
+                                            : logsSseState === "connected"
+                                            ? "bg-emerald-500 animate-pulse"
+                                            : logsSseState === "connecting"
+                                            ? "bg-amber-500 animate-pulse"
+                                            : "bg-rose-500"
+                                    }`}
+                                />
+                                {!liveStreaming
+                                    ? "Live SSE paused"
+                                    : logsSseState === "connected"
+                                    ? "Live SSE connected to :8686"
+                                    : logsSseState === "connecting"
+                                    ? "Connecting log SSE to :8686..."
+                                    : "Reconnecting log SSE (:8686)..."}
                             </span>
                         </div>
                     </div>

@@ -1,96 +1,59 @@
-"""
-Global utilities and stateless helpers used across the entire project.
-Single point of export for exceptions, date utilities, retry logic, 
-FastAPI middleware, and Database connection layer.
-"""
+from __future__ import annotations
+import importlib
+from typing import TypeVar
+from .domain import resolve_domain_symbol
 
-from .exceptions import (
-    AppError,
-    NotFoundError,
-    ValidationError,
-    ExternalServiceError,
-    PermissionDeniedError,
-    ConflictError,
-    RateLimitError,
-    AuthenticationError,
-    SudoAuthenticationRequiredError,
-    SudoInvalidPasswordError
-)
-from .date_utils import time_now, time_now_iso, parse_iso, format_iso, relative_time
-from .retry import retry_on_failure, retry_async_on_failure
-from .port_utils import get_pid, kill_pid
-from .frontend_runner import start_frontend, stop_frontend, get_frontend_port
-from .subprocess_runner import (
-    run_command_async,
-    run_privileged_command_async,
-    is_passwordless_sudo_available,
-    verify_sudo_password,
-    CommandExecutionError
-)
+T = TypeVar("T")
 
-__all__ = [
-    # Frontend Orchestration
-    "start_frontend",
-    "stop_frontend",
-    "get_frontend_port",
-    # Subprocess
-    "run_command_async",
-    "run_privileged_command_async",
-    "is_passwordless_sudo_available",
-    "verify_sudo_password",
-    "CommandExecutionError",
-    # Exceptions
-    "AppError",
-    "NotFoundError",
-    "ValidationError",
-    "ExternalServiceError",
-    "PermissionDeniedError",
-    "ConflictError",
-    "RateLimitError",
-    "AuthenticationError",
-    # Date Utils
-    "time_now",
-    "time_now_iso",
-    "parse_iso",
-    "format_iso",
-    "relative_time",
-    # Retry
-    "retry_on_failure",
-    "retry_async_on_failure",
-    # Network
-    "get_pid",
-    "kill_pid",
-]
+_LAZY_EXPORTS: dict[str, str] = {
+    "AppError": ".exceptions",
+    "NotFoundError": ".exceptions",
+    "ValidationError": ".exceptions",
+    "ExternalServiceError": ".exceptions",
+    "PermissionDeniedError": ".exceptions",
+    "AuthenticationError": ".exceptions",
+    "ConflictError": ".exceptions",
+    "RateLimitError": ".exceptions",
+    "ErrorClassification": ".exceptions",
+    "mask_sensitive_data": ".exceptions",
+    "sanitize_client_error": ".exceptions",
+    "sanitize_client_path": ".sanitizers",
+    "sanitize_proxy_url": ".sanitizers",
+    "sanitize_proxy_node_name": ".sanitizers",
+    "get_now_iso": ".date_utils",
+    "get_now_utc": ".date_utils",
+    "parse_iso": ".date_utils",
+    "format_iso": ".date_utils",
+    "relative_time": ".date_utils",
+    "retry_on_failure": ".retry",
+    "retry_async_on_failure": ".retry",
+    "get_pid": ".port_utils",
+    "kill_pid": ".port_utils",
+    "AsyncFileLock": ".file_lock",
+    "SyncFileLock": ".file_lock",
+    "try_clean_stale_lock": ".file_lock",
+    "try_clean_and_remove_stale_lock": ".file_lock",
+    "build_subprocess_env": ".process_env",
+    "inject_gpu_library_env": ".process_env",
+    "RateLimiter": ".rate_limit",
+    "register_cors": ".cors",
+    "get_allowed_redirect_hosts": ".cors",
+    "register_middleware": ".middleware",
+    "register_error_handlers": ".error_handlers",
+    "resolve_ttl": ".file_expiry",
+}
 
-# ── Optional: FastAPI Components ──────────────────────────────────────────────
-try:
-    from .cors import register_cors
-    from .middleware import register_middleware
-    from .error_handlers import register_error_handlers
-    from .rate_limit import RateLimiter
-    from .nginx import generate_nginx_config
-    
-    __all__.extend([
-        "register_cors",
-        "register_middleware",
-        "register_error_handlers",
-        "RateLimiter",
-        "generate_nginx_config",
-    ])
-except ImportError:
-    _has_fastapi = False
+__all__ = list(_LAZY_EXPORTS.keys())
 
-# ── Optional: Database Components ─────────────────────────────────────────────
-try:
-    from .connection import init_db, get_session, shutdown_db, session_scope
-    from .repository import BaseRepository
-    
-    __all__.extend([
-        "init_db",
-        "get_session",
-        "shutdown_db",
-        "session_scope",
-        "BaseRepository",
-    ])
-except ImportError:
-    _has_sqlalchemy = False
+
+def __getattr__(name: str) -> T:
+    mod_path = _LAZY_EXPORTS.get(name)
+    if mod_path is not None:
+        module = importlib.import_module(mod_path, __name__)
+        val: T = module.__dict__[name]
+        globals()[name] = val
+        return val
+    try:
+        return resolve_domain_symbol(name)
+    except AttributeError as exc:
+        raise AttributeError(f"module '{__name__}' has no attribute '{name}'") from exc

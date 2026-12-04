@@ -1,147 +1,203 @@
 from contextlib import asynccontextmanager
-import atexit
-import signal
-import sys
-from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
-import uvicorn
+import asyncio
 
-from src.config import Settings, setup_logger, shutdown_logger, PROJECT_ROOT
+import uvicorn
+from fastapi import FastAPI
+from sqlalchemy.exc import SQLAlchemyError
+
+from src.config import Settings, get_env_reloader, setup_logger, shutdown_logger, uvicorn_logging
 from src.helpers import (
     register_cors,
     register_middleware,
     register_error_handlers,
-    init_db,
-    shutdown_db,
-    session_scope,
+    retry_async_on_failure,
     kill_pid,
-    connection,
-    generate_nginx_config,
-    start_frontend,
-    stop_frontend
 )
-from sqlalchemy import text
-from src.db.models import Base
-from src.routers import (
-    auth_router,
-    services_router,
-    logs_router,
-    system_router
+from src.apps import (
+    DockerManager,
+    NginxManager,
+    WAFManager,
+    get_git_manager,
+    get_job_manager,
+    get_redis_manager,
+    get_sse_manager,
+    get_system_manager,
+    get_tunnel_manager,
 )
+from src.db import DatabaseManager
+from src.providers import get_proxy_manager
+from src.routers import auth_router, domain_routers, jobs_router, sse_router, system_router
+from src.services.apps.sse import get_sse_service
 
-# 1. Initialize Logger
-logger = setup_logger(
-    PROJECT_ROOT / "logs" / "app.log", 
-    name="app.main"
-)
+logger = setup_logger(boss_name="main.txt")
+db_manager = DatabaseManager()
+_embedded_worker_stop: asyncio.Event | None = None
+_embedded_worker_task: asyncio.Task[None] | None = None
 
-# 2. Define Lifespan (Startup/Shutdown events)
+
+@retry_async_on_failure(
+    max_attempts=10,
+    initial_wait=0.5,
+    max_wait=2.0,
+    retryable=(OSError, ConnectionError, TimeoutError, SQLAlchemyError),
+)
+async def _init_database() -> None:
+    await db_manager.create_tables()
+    await db_manager.migrate()
+
+
+async def _startup_apps() -> None:
+    try:
+        docker_results = await asyncio.to_thread(DockerManager().ensure_all)
+        for name, ok in docker_results.items():
+            if not ok:
+                logger.warning(f"Docker container '{name}' failed to reach active state.")
+    except Exception as e:
+        logger.error(f"DockerManager execution failed: {e}")
+
+    db_manager.initialize(Settings.DATABASE_URL)
+    await _init_database()
+    logger.info("Database initialized & schema migrated")
+
+    await get_redis_manager().start()
+    logger.info("RedisManager initialized")
+
+    await get_sse_manager().start()
+    logger.info("SseManager initialized")
+
+    sys_mgr = get_system_manager()
+    await sys_mgr.start_async()
+
+    job_mgr = get_job_manager()
+    await job_mgr.start()
+    sse_svc = get_sse_service()
+    sse_svc.register_jobs_guard(job_mgr)
+    sse_svc.bind_system_events(sys_mgr)
+
+    try:
+        if NginxManager.setup_and_reload():
+            logger.info("Nginx automated setup and reload succeeded.")
+        else:
+            logger.warning("Nginx automated setup failed.")
+    except Exception as e:
+        logger.error(f"Failed to run Nginx manager on startup: {e}")
+
+    WAFManager().start_flush_task()
+
+    try:
+        git_results = get_git_manager().start_all()
+        logger.info(f"GitManager autonomous workers started: {git_results}")
+    except Exception as e:
+        logger.error(f"Failed to start GitManager on startup: {e}")
+
+    try:
+        await get_tunnel_manager().start_async()
+    except Exception as e:
+        logger.error(f"Failed to start TunnelManager on startup: {e}")
+
+    try:
+        await get_proxy_manager().start_async()
+    except Exception as e:
+        logger.error(f"Failed to start ProxyManager on startup: {e}")
+
+
+async def _shutdown_apps() -> None:
+    try:
+        await get_proxy_manager().stop_async()
+    except Exception as e:
+        logger.error(f"Failed to stop ProxyManager on shutdown: {e}")
+
+    try:
+        await get_tunnel_manager().stop_async()
+    except Exception as e:
+        logger.error(f"Failed to stop TunnelManager on shutdown: {e}")
+
+    try:
+        await asyncio.to_thread(get_git_manager().stop_all)
+        logger.info("GitManager workers stopped cleanly.")
+    except Exception as e:
+        logger.error(f"Failed to stop GitManager on shutdown: {e}")
+
+    await WAFManager().shutdown()
+    await get_job_manager().shutdown()
+    await get_sse_manager().stop()
+    await get_system_manager().stop_async()
+    await get_redis_manager().stop()
+    await db_manager.shutdown()
+
+
+async def _startup_domain() -> None:
+    from src.services.domain.auth import sync_env_admin
+    from src.services.domain.log_manager import register_systatus_sse
+
+    get_env_reloader().register("systatus", lambda: Settings.SYSTATUS_CONFIG_FILE)
+    register_systatus_sse()
+    try:
+        async with db_manager.session_scope() as session:
+            await sync_env_admin(session)
+    except Exception as exc:
+        logger.warning(f"Systatus env admin bootstrap skipped: {exc}")
+
+
+async def _shutdown_domain() -> None:
+    get_env_reloader().unregister("systatus")
+    get_sse_service().clear_access_guard("systatus")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize Database
-    init_db(Settings.DATABASE_URL)
-    async with connection._engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        # Ensure SQLite backward compatibility for username column if needed
-        try:
-            await conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(100);"))
-        except Exception as e:
-            logger.debug(f"Column check notice: {e}")
-    logger.info("Database initialized")
-
-    # Auto-sync admin user configured in .env
-    try:
-        async with session_scope() as session:
-            from src.services.auth import sync_env_admin
-            await sync_env_admin(session)
-    except Exception as e:
-        logger.warning(f"Could not auto-sync .env admin user: {e}")
-    
-    # Auto-generate Nginx configuration dynamically on boot
-    if generate_nginx_config():
-        logger.info("Nginx configuration auto-generated successfully")
-    else:
-        logger.warning("Nginx configuration auto-generation skipped or failed")
-    
+    global _embedded_worker_stop, _embedded_worker_task
+    uvicorn_logging()
+    await _startup_apps()
+    await _startup_domain()
+    if Settings.JOB_EMBEDDED_WORKER:
+        _embedded_worker_stop = asyncio.Event()
+        _embedded_worker_task = asyncio.create_task(
+            get_job_manager().run_stream_worker(stop_event=_embedded_worker_stop)
+        )
+        logger.info("Embedded stream worker started inside API process")
+    logger.info(f"🚀 {Settings.PROJECT_NAME} v{Settings.VERSION} started in {Settings.ENV} mode")
     yield
-    
-    # --- Shutdown ---
     logger.info("Shutting down application...")
-    await shutdown_db()
+    if _embedded_worker_stop is not None and _embedded_worker_task is not None:
+        _embedded_worker_stop.set()
+        try:
+            await _embedded_worker_task
+        except asyncio.CancelledError:
+            pass
+        _embedded_worker_stop = None
+        _embedded_worker_task = None
+    await _shutdown_domain()
+    await _shutdown_apps()
     shutdown_logger()
 
-# 3. Initialize FastAPI App
+
 app = FastAPI(
     title=Settings.PROJECT_NAME,
     version=Settings.VERSION,
     lifespan=lifespan,
     docs_url="/docs" if not Settings.is_production else None,
-    redoc_url=None
+    redoc_url=None,
 )
 
-# 4. Register Infrastructure / Helpers
 register_cors(app, Settings)
 register_middleware(app, logger, Settings)
 register_error_handlers(app, logger)
 
-# 5. Include Routers
 app.include_router(system_router)
-app.include_router(services_router)
-app.include_router(logs_router)
 app.include_router(auth_router)
+app.include_router(sse_router)
+app.include_router(jobs_router)
+for _domain_router in domain_routers():
+    app.include_router(_domain_router)
 
-@app.get("/", include_in_schema=False)
-async def root():
-    """Redirect root requests to the Next.js frontend application."""
-    return RedirectResponse(url=Settings.FRONTEND_URL)
-
-@app.get("/health", tags=["System"])
-async def health_check():
-    return {
-        "status": "ok", 
-        "project": Settings.PROJECT_NAME,
-        "environment": Settings.ENV,
-        "version": Settings.VERSION
-    }
 
 if __name__ == "__main__":
-    host = getattr(Settings, "API_HOST", "127.0.0.1")
-    port = getattr(Settings, "API_PORT", 8000)
-
-    # 1. Kill any orphaned process holding backend port
-    kill_pid(port)
-
-    # 2. Concurrently start the Next.js frontend (dev or prod according to APP_ENV)
-    start_frontend()
-    atexit.register(stop_frontend)
-
-    def handle_exit(signum, frame):
-        stop_frontend()
-        sys.exit(0)
-
-    signal.signal(signal.SIGINT, handle_exit)
-    signal.signal(signal.SIGTERM, handle_exit)
-
-    # 3. Launch Uvicorn with appropriate reload config
-    try:
-        is_prod = Settings.is_production
-        if is_prod:
-            logger.info(f"Starting API in PRODUCTION mode on http://{host}:{port}")
-            uvicorn.run(
-                "main:app",
-                host=host,
-                port=port,
-                reload=False
-            )
-        else:
-            logger.info(f"Starting API in DEVELOPMENT mode with hot-reload on http://{host}:{port}")
-            uvicorn.run(
-                "main:app",
-                host=host,
-                port=port,
-                reload=True,
-                reload_dirs=[str(PROJECT_ROOT / "src")],
-                reload_includes=["main.py"]
-            )
-    finally:
-        stop_frontend()
+    kill_pid(Settings.API_PORT)
+    uvicorn.run(
+        "main:app",
+        host=Settings.API_HOST,
+        port=Settings.API_PORT,
+        reload=Settings.APP_RELOAD,
+        log_config=uvicorn.config.LOGGING_CONFIG,
+    )

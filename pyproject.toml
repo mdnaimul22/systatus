@@ -3,30 +3,51 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sys_status"
+name = "myproject"
 version = "1.0.0"
-description = "Auto-generated project specification"
+description = "FastAPI application scaffolded with clean architecture standards"
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 dependencies = [
-    "aiosqlite>=0.20.0",
-    "bcrypt>=5.0.0",
-    "fastapi>=0.135.0",
-    "pydantic>=2.13.0",
-    "pydantic-settings>=2.12.0",
-    "pyjwt>=2.12.0",
-    "sqlalchemy>=2.0.0",
-    "starlette>=1.6.0",
-    "tenacity>=9.1.0",
-    "uvicorn>=0.42.0",
+    "fastapi>=0.100.0",
+    "uvicorn>=0.22.0",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "pydantic-ai>=1.0.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiosqlite>=0.19.0",
+    "bcrypt>=4.0.0",
+    "pyjwt>=2.8.0",
+    "tenacity>=8.0.0",
+    "aiosmtplib>=3.0.0",
+    "google-auth>=2.20.0",
+    "pyyaml>=6.0.0",
 ]
+
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28.0",
-    "pytest>=9.0.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "httpx>=0.27.0",
+    "ruff>=0.4.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-asyncio_mode = "strict"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pyrefly]
+search-path = ["."]
+
+[tool.pyright]
+extraPaths = ["."]

@@ -1,30 +1,87 @@
-"""
-Database package — re-exports connection lifecycle + models + repositories.
+from __future__ import annotations
+from typing import TypeVar
+from .domain import resolve_domain_symbol
+from .helpers import (
+    Base,
+    BaseStore,
+    SchemaBranch,
+    SchemaMigrator,
+    active_tables,
+    discover_branches,
+    load_metadata,
+    system_table_names,
+)
+from .manager import (
+    AuxPoolEntry,
+    DatabaseManager,
+    create_tables,
+    ensure_schema_migrations,
+    get_db_manager,
+    get_session,
+    init_db,
+    sanitize_db_url,
+    session_scope,
+    shutdown_db,
+)
+from .sharding import clone_standalone_metadata, compute_shard_index, parse_url_list
+from .system import (
+    AuthSession,
+    IdentityRepository,
+    Job,
+    JobRepository,
+    RevokedToken,
+    RevokedTokenRecord,
+    RevokedTokenRepository,
+    SessionRepository,
+    User,
+    UserIdentity,
+    UserRepository,
+)
 
-Usage in main.py:
-    from src.db import init_db, shutdown_db, Base
-
-    async def lifespan(app):
-        init_db(Settings.DATABASE_URL)
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        yield
-        await shutdown_db()
-
-Usage in routers:
-    from src.db import get_session, UserRepository
-
-    @router.get("/me")
-    async def me(session: AsyncSession = Depends(get_session)):
-        repo = UserRepository(session)
-        ...
-"""
-
-from src.helpers import init_db, get_session, shutdown_db, session_scope
-from .models import Base, User
-from .repositories import UserRepository
+T = TypeVar("T")
 
 __all__ = [
-    "init_db", "get_session", "shutdown_db", "session_scope",
-    "Base", "User", "UserRepository",
+    # helpers
+    "Base",
+    "BaseStore",
+    "SchemaBranch",
+    "SchemaMigrator",
+    "active_tables",
+    "discover_branches",
+    "load_metadata",
+    "system_table_names",
+    # manager.py
+    "AuxPoolEntry",
+    "DatabaseManager",
+    "create_tables",
+    "ensure_schema_migrations",
+    "get_db_manager",
+    "get_session",
+    "init_db",
+    "sanitize_db_url",
+    "session_scope",
+    "shutdown_db",
+    # sharding.py
+    "clone_standalone_metadata",
+    "compute_shard_index",
+    "parse_url_list",
+    # system
+    "AuthSession",
+    "IdentityRepository",
+    "Job",
+    "JobRepository",
+    "RevokedToken",
+    "RevokedTokenRecord",
+    "RevokedTokenRepository",
+    "SessionRepository",
+    "User",
+    "UserIdentity",
+    "UserRepository",
 ]
+
+
+def __getattr__(name: str) -> T:
+    try:
+        return resolve_domain_symbol(name)
+    except AttributeError as exc:
+        raise AttributeError(f"module 'src.db' has no attribute '{name}'") from exc

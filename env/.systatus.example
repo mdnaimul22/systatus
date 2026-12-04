@@ -1,0 +1,19 @@
+# Systatus Domain Configuration
+PROJECT_NAME=Systatus
+SYSTATUS_CONFIG_FILE=env/.systatus
+WAF_ALLOWED_PREFIXES=/api/,/api/v1/,/health,/system,/docs,/openapi.json,/_next/,/favicon,/static/
+
+# Systemd Discovery & Journalctl Limits
+SYSTEM_SERVICE_DIRS=/etc/systemd/system
+USER_SERVICE_DIRS=~/.config/systemd/user
+DEFAULT_LOG_LINES=100
+MAX_LOG_LINES=1000
+SYSTATUS_COMMAND_TIMEOUT_SEC=10.0
+SYSTATUS_PRIVILEGED_TIMEOUT_SEC=15.0
+SYSTATUS_INITIAL_STREAM_LINES=20
+
+# Dashboard Admin Bootstrap Credentials
+AUTH_USERNAME=admin
+AUTH_PASSWORD=admin
+AUTH_NAME=Admin
+AUTH_EMAIL=admin@systatus.local
